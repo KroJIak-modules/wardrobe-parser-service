@@ -838,7 +838,8 @@
           "request_mode": "prefer_list",
           "fixed_currency": ""
         },
-        "mode": "auto"
+        "mode": "auto",
+        "gender_override": "female"
       }
     },
     {

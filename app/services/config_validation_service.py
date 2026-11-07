@@ -3,6 +3,19 @@ from app.services.shopify_policies import ALLOWED_CURRENCY_CODES, MAX_PRODUCTS_L
 
 
 class ConfigValidationService:
+    _ALLOWED_GENDER_OVERRIDES = {"male", "female", "unisex"}
+
+    @staticmethod
+    def optional_gender_override(config: dict) -> str | None:
+        if "gender_override" not in config:
+            return None
+        value = str(config.get("gender_override") or "").strip().lower()
+        if value not in ConfigValidationService._ALLOWED_GENDER_OVERRIDES:
+            raise ConfigError(
+                "Invalid source.config.gender_override: expected male, female or unisex"
+            )
+        return value
+
     @staticmethod
     def require_strategy_sequence(config: dict, allowed: set[str]) -> list[str]:
         sequence = config.get('strategy_sequence')
@@ -43,6 +56,7 @@ class ConfigValidationService:
 
     @staticmethod
     def require_strategy_settings(config: dict, strategy_sequence: list[str]) -> None:
+        ConfigValidationService.optional_gender_override(config)
         if any(item.startswith('shopify_') for item in strategy_sequence):
             ConfigValidationService._require_shopify_sitemap_policy(config)
             ConfigValidationService._require_shopify_market_policy(config)

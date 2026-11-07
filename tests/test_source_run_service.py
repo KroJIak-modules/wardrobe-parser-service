@@ -231,6 +231,42 @@ def test_dry_run_sets_flag() -> None:
     assert report.status.value == 'success'
 
 
+def test_config_gender_override_is_validated_but_does_not_mutate_product_gender() -> None:
+    cfg = _base_config()
+    cfg['gender_override'] = 'female'
+    cfg['strategy_payloads']['s1'] = [
+        {
+            'url': 'u1',
+            'title': 'Men jacket',
+            'tags': ['men'],
+            'price': 10,
+            'currency': 'USD',
+            'weight_grams': 500,
+        }
+    ]
+    svc = _build_service(cfg)
+    report = svc.run('jadedldn.com')
+    assert report.status.value == 'partial'
+    assert report.valid_products[0]['gender'] == 'male'
+
+
+def test_config_gender_override_is_optional() -> None:
+    cfg = _base_config()
+    cfg['strategy_payloads']['s1'] = [
+        {
+            'url': 'u1',
+            'title': 'Men jacket',
+            'tags': ['men'],
+            'price': 10,
+            'currency': 'USD',
+            'weight_grams': 500,
+        }
+    ]
+    svc = _build_service(cfg)
+    report = svc.run('jadedldn.com')
+    assert report.valid_products[0]['gender'] == 'male'
+
+
 def test_config_validation_fails_without_strategy_sequence() -> None:
     cfg = _base_config()
     del cfg['strategy_sequence']

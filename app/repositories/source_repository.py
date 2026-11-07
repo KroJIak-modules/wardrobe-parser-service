@@ -56,11 +56,26 @@ class SourceRepository:
         except requests.RequestException as exc:
             raise ConfigError(f"backend_sources_unavailable:{exc}") from exc
         items = payload if isinstance(payload, list) else []
-        return [
+        seed_configs = {
+            str(seed.key).strip().lower(): dict(seed.config or {})
+            for seed in self._bootstrap.seed_repo.list_all()
+        }
+        records = [
             self._deserialize(item)
             for item in items
             if isinstance(item, dict) and str(item.get("key") or "").strip()
         ]
+        for record in records:
+            seed_config = seed_configs.get(record.key.lower())
+            if seed_config is None:
+                continue
+            # This field is deliberately sourced only from sources.json. Other
+            # runtime settings remain owned by the backend registry.
+            if "gender_override" in seed_config:
+                record.config["gender_override"] = seed_config["gender_override"]
+            else:
+                record.config.pop("gender_override", None)
+        return records
 
     def get_by_key(self, source_key: str) -> SourceRecord:
         normalized = str(source_key or "").strip().lower()
