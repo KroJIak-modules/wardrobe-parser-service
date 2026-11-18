@@ -288,11 +288,11 @@ class IntlProtocolIndexCafe24Strategy:
             out.append(u)
         return out[:30]
 
-    @staticmethod
-    def _extract_variants(soup: BeautifulSoup, price: float | None) -> list[dict]:
+    @classmethod
+    def _extract_variants(cls, soup: BeautifulSoup, price: float | None) -> list[dict]:
         variants: list[dict] = []
-        stock_map = IntlProtocolIndexCafe24Strategy._extract_option_stock_map(soup)
-        globally_sold_out = IntlProtocolIndexCafe24Strategy._is_globally_sold_out(soup)
+        stock_map = cls._extract_option_stock_map(soup)
+        globally_sold_out = cls._is_globally_sold_out(soup)
         seen_titles: set[str] = set()
         for opt in soup.select("select option"):
             text = opt.get_text(" ", strip=True)
@@ -318,12 +318,16 @@ class IntlProtocolIndexCafe24Strategy:
             if dedup_key in seen_titles:
                 continue
             seen_titles.add(dedup_key)
-            available_from_stock = IntlProtocolIndexCafe24Strategy._variant_available_from_stock(
+            available_from_stock = cls._variant_available_from_stock(
                 option_title=clean_title,
                 stock_map=stock_map,
             )
-            if available_from_stock is None:
-                available = not (disabled_attr or soldout_marker or globally_sold_out)
+            # Признаки распродажи в самой разметке приоритетнее данных Cafe24:
+            # помеченная option недоступна, даже если остаток в норме.
+            if disabled_attr or soldout_marker:
+                available = False
+            elif available_from_stock is None:
+                available = not globally_sold_out
             else:
                 available = bool(available_from_stock) and not globally_sold_out
             variants.append(
@@ -350,7 +354,10 @@ class IntlProtocolIndexCafe24Strategy:
                     "option2": None,
                     "option3": None,
                     "sku": None,
-                    "available": bool(price is not None),
+                    "available": cls._default_variant_available(
+                        price=price,
+                        globally_sold_out=globally_sold_out,
+                    ),
                     "inventory_quantity": None,
                     "price": price,
                     "compare_at_price": None,
@@ -358,6 +365,17 @@ class IntlProtocolIndexCafe24Strategy:
                 }
             )
         return variants
+
+    @classmethod
+    def _default_variant_available(cls, *, price: float | None, globally_sold_out: bool) -> bool:
+        """Доступность товара без вариантов.
+
+        У товара без опций наличие определяется самой страницей: если она
+        помечена как полностью распроданная, товар недоступен.
+        """
+        if globally_sold_out:
+            return False
+        return bool(price is not None)
 
     @staticmethod
     def _is_globally_sold_out(soup: BeautifulSoup) -> bool:

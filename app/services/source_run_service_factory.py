@@ -28,6 +28,7 @@ from app.adapters.newrock_v1 import NewrockV1Adapter
 from app.adapters.rickowens_v1 import RickowensV1Adapter
 from app.adapters.goat_v1 import GoatV1Adapter
 from app.adapters.intlprotocolindex_v1 import IntlprotocolindexV1Adapter
+from app.adapters.intlprotocolindex_v2 import IntlprotocolindexV2Adapter
 from app.adapters.registry import AdapterRegistry
 from app.repositories.source_repository import SourceRepository
 from app.services.source_run_service import SourceRunService
@@ -40,6 +41,7 @@ from app.strategies.vinted_jsonld import VintedJsonLdStrategy
 from app.strategies.grailed_algolia_jsonld import GrailedAlgoliaJsonLdStrategy
 from app.strategies.goat_browser_extension import GoatBrowserExtensionStrategy
 from app.strategies.intl_protocol_index_cafe24 import IntlProtocolIndexCafe24Strategy
+from app.strategies.intl_protocol_index_cafe24_v2 import IntlProtocolIndexCafe24V2Strategy
 
 
 class SourceRunServiceFactory:
@@ -73,6 +75,7 @@ class SourceRunServiceFactory:
         adapter_registry.register(RickowensV1Adapter())
         adapter_registry.register(GoatV1Adapter())
         adapter_registry.register(IntlprotocolindexV1Adapter())
+        adapter_registry.register(IntlprotocolindexV2Adapter())
 
         strategy_registry = StrategyRegistry()
         strategy_registry.register(ShopifyJsonStrategy())
@@ -83,6 +86,7 @@ class SourceRunServiceFactory:
         strategy_registry.register(GrailedAlgoliaJsonLdStrategy())
         strategy_registry.register(GoatBrowserExtensionStrategy())
         strategy_registry.register(IntlProtocolIndexCafe24Strategy())
+        strategy_registry.register(IntlProtocolIndexCafe24V2Strategy())
 
         return SourceRunService(
             SourceRepository(),
