@@ -1428,6 +1428,7 @@
           "source_run_sec": 1800
         },
         "intl_protocol_index_workers": 6,
+        "brand": "PROTOCOL INDEX",
         "mode": "auto",
         "source_domains": [
           "intl-protocol-index.com",

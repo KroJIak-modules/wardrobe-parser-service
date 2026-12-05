@@ -14,9 +14,20 @@ from app.services.run_logger import RunLogger
 
 
 class IntlProtocolIndexCafe24Strategy:
+    """Разбор витрины Protocol Index (магазин на Cafe24).
+
+    Витрина однобрендовая: все товары принадлежат бренду PROTOCOL INDEX.
+    Бренд не берётся из карточки товара, а задаётся жёстким правилом
+    источника: значение из конфигурации источника (config.brand в
+    sources.json), а при его отсутствии — _DEFAULT_BRAND. Пустой бренд
+    оставлять нельзя: товар без бренда не попадает ни в один дизайнер
+    витрины.
+    """
+
     name = "intl_protocol_index_cafe24"
     _ua = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
     _ns = {"sm": "http://www.sitemaps.org/schemas/sitemap/0.9"}
+    _DEFAULT_BRAND = "PROTOCOL INDEX"
 
     def run(self, context: StrategyContext) -> list[dict]:
         logger = RunLogger(context.run_id)
@@ -28,6 +39,7 @@ class IntlProtocolIndexCafe24Strategy:
         max_products = int((cfg.get("shopify_sitemap") or {}).get("max_products", 50000))
         category_max_pages = max(1, int(cfg.get("intl_protocol_index_category_max_pages") or 12))
         base_url = context.source.source_url.rstrip("/")
+        brand = self._resolve_brand(cfg)
 
         product_entries = self._discover_product_entries(
             base_url=base_url,
@@ -43,7 +55,7 @@ class IntlProtocolIndexCafe24Strategy:
             for url, sitemap_lastmod in product_entries:
                 if context.cancelled():
                     break
-                futures[pool.submit(self._fetch_one, url, timeout, sitemap_lastmod)] = url
+                futures[pool.submit(self._fetch_one, url, timeout, sitemap_lastmod, brand)] = url
             done = 0
             for fut in as_completed(futures):
                 if context.cancelled():
@@ -195,7 +207,13 @@ class IntlProtocolIndexCafe24Strategy:
         # Keep deterministic order.
         return sorted(ids)
 
-    def _fetch_one(self, url: str, timeout: int, sitemap_lastmod: str | None) -> dict:
+    @classmethod
+    def _resolve_brand(cls, source_config: dict) -> str:
+        """Бренд источника по конфигурации, иначе жёсткое значение бренда."""
+        config = source_config if isinstance(source_config, dict) else {}
+        return str(config.get("brand") or "").strip() or cls._DEFAULT_BRAND
+
+    def _fetch_one(self, url: str, timeout: int, sitemap_lastmod: str | None, brand: str | None = None) -> dict:
         r = requests.get(url, timeout=timeout, headers={"User-Agent": self._ua})
         r.raise_for_status()
         soup = BeautifulSoup(r.text, "html.parser")
@@ -213,7 +231,7 @@ class IntlProtocolIndexCafe24Strategy:
             "title": title,
             "description": self._extract_description(soup),
             "published_at": sitemap_lastmod,
-            "designer": "",
+            "designer": str(brand or "").strip() or self._DEFAULT_BRAND,
             "category": "",
             "price": price,
             "currency": "USD",

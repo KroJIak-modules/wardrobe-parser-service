@@ -160,7 +160,14 @@ class SourceRunService:
             try:
                 visible_urls = adapter.discover_visible_catalog(context)
             except StorefrontBlockedError as exc:
-                raise ConfigError(f'storefront_blocked:{exc}') from exc
+                # Витрина источника закрыта паролем. Забирать оттуда нечего, и
+                # винить нашу синхронизацию тут не за что: источник пропускаем
+                # с предупреждением, остальные источники обрабатываем как обычно.
+                report.status = SourceRunStatus.SKIPPED
+                report.errors = [f'storefront_password_gate:{exc}']
+                logger.event('storefront_password_required', source=source.key, status=report.status)
+                report.duration_sec = time.perf_counter() - started_at
+                return report
         visible_set = {self._normalize_product_url(x) for x in visible_urls if str(x).strip()}
         visible_handles = {self._extract_handle(x) for x in visible_urls if str(x).strip()}
         visible_handles.discard('')

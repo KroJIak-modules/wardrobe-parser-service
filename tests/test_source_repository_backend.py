@@ -53,6 +53,77 @@ def test_source_repository_reads_runtime_sources_from_backend(monkeypatch) -> No
     assert items[0].sync_enabled is False
 
 
+def test_source_repository_applies_seed_owned_brand(monkeypatch) -> None:
+    seed_record = SimpleNamespace(key="demo.example", config={"brand": "PROTOCOL INDEX"})
+
+    monkeypatch.setattr(
+        repo_module,
+        "SourceRegistryBootstrapService",
+        lambda: SimpleNamespace(
+            ensure_backend_seeded=lambda: None,
+            seed_repo=SimpleNamespace(list_all=lambda: [seed_record]),
+        ),
+    )
+    monkeypatch.setattr(
+        repo_module.requests,
+        "get",
+        lambda *args, **kwargs: DummyResponse(
+            [
+                {
+                    "id": 7,
+                    "key": "demo.example",
+                    "url": "https://demo.example",
+                    "adapter_key": "demo__v1",
+                    "enabled": True,
+                    "sync_enabled": True,
+                    "config": {"mode": "auto", "brand": "Other Brand"},
+                }
+            ]
+        ),
+    )
+
+    items = SourceRepository().list_all()
+
+    assert len(items) == 1
+    # Бренд источника задаётся только в sources.json.
+    assert items[0].config["brand"] == "PROTOCOL INDEX"
+
+
+def test_source_repository_drops_brand_absent_from_seed(monkeypatch) -> None:
+    seed_record = SimpleNamespace(key="demo.example", config={"mode": "auto"})
+
+    monkeypatch.setattr(
+        repo_module,
+        "SourceRegistryBootstrapService",
+        lambda: SimpleNamespace(
+            ensure_backend_seeded=lambda: None,
+            seed_repo=SimpleNamespace(list_all=lambda: [seed_record]),
+        ),
+    )
+    monkeypatch.setattr(
+        repo_module.requests,
+        "get",
+        lambda *args, **kwargs: DummyResponse(
+            [
+                {
+                    "id": 7,
+                    "key": "demo.example",
+                    "url": "https://demo.example",
+                    "adapter_key": "demo__v1",
+                    "enabled": True,
+                    "sync_enabled": True,
+                    "config": {"mode": "auto", "brand": "Other Brand"},
+                }
+            ]
+        ),
+    )
+
+    items = SourceRepository().list_all()
+
+    assert len(items) == 1
+    assert "brand" not in items[0].config
+
+
 def test_source_repository_get_by_key_raises_for_unknown_source(monkeypatch) -> None:
     monkeypatch.setattr(
         repo_module,

@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from app.adapters.contracts import AdapterProductDraft, SiteAdapter, SourceContext, Strategy, StrategyContext
 from app.adapters.registry import AdapterRegistry
-from app.core.exceptions import ConfigError
+from app.core.exceptions import ConfigError, StorefrontBlockedError
 from app.repositories.source_repository import SourceRecord
 from app.services.config_validation_service import ConfigValidationService
 from app.services.source_run_service import SourceRunService
@@ -112,7 +112,21 @@ class ErrorStrategy(Strategy):
         raise RuntimeError(f'boom-{self.name}')
 
 
-def _build_service(config: dict, *, error_strategies: set[str] | None = None) -> SourceRunService:
+class _PasswordProtectedAdapter(FakeAdapter):
+    """Адаптер витрины, закрытой паролем."""
+
+    adapter_key = 'jadedldn__v1'
+
+    def discover_visible_catalog(self, context: SourceContext) -> list[str]:
+        raise StorefrontBlockedError('storefront_password_gate')
+
+
+def _build_service(
+    config: dict,
+    *,
+    error_strategies: set[str] | None = None,
+    adapter: SiteAdapter | None = None,
+) -> SourceRunService:
     record = SourceRecord(
         id=1,
         key='jadedldn.com',
@@ -125,7 +139,7 @@ def _build_service(config: dict, *, error_strategies: set[str] | None = None) ->
     repo = FakeSourceRepo(record)
 
     adapters = AdapterRegistry()
-    adapters.register(FakeAdapter())
+    adapters.register(adapter or FakeAdapter())
 
     strategies = StrategyRegistry()
     error_set = error_strategies or set()
@@ -215,6 +229,17 @@ def test_failed_run() -> None:
 
     assert report.visible_coverage == 0
     assert report.status.value == 'failed'
+
+
+def test_password_protected_storefront_is_skipped_not_failed() -> None:
+    """Витрина под паролем — это предупреждение, а не ошибка синхронизации."""
+    cfg = _base_config()
+    svc = _build_service(cfg, adapter=_PasswordProtectedAdapter())
+
+    report = svc.run('jadedldn.com')
+
+    assert report.status.value == 'skipped'
+    assert any('storefront_password_gate' in error for error in report.errors)
 
 
 def test_dry_run_sets_flag() -> None:

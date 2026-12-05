@@ -335,7 +335,7 @@ class SyncOrchestratorService:
             for attempt in (report.attempts or [])
             if getattr(attempt, "error", None) and str(attempt.error).strip()
         ]
-        if not report_errors and not attempt_errors and status != "failed":
+        if not report_errors and not attempt_errors and status not in {"failed", "skipped"}:
             return {}
 
         error_message = None
@@ -345,6 +345,18 @@ class SyncOrchestratorService:
             error_message = report_errors[-1]
         if error_message is None and status == "failed":
             error_message = "source run failed without reported error"
+
+        if status == "skipped":
+            # Источник пропущен без ошибки: предупреждение, а не сбой.
+            return {
+                "error_code": "source_password_required",
+                "error_message": error_message or "source_password_required",
+                "error": {
+                    "status": status,
+                    "report_errors": report_errors,
+                    "attempt_errors": attempt_errors,
+                },
+            }
 
         return {
             "error_code": "source_failed" if status == "failed" else "source_report_error",
@@ -388,6 +400,7 @@ class SyncOrchestratorService:
         source_attempts: dict[str, int] = {}
         pending_sources: list[str] = list(job.source_keys)
         failed_sources = 0
+        skipped_sources = 0
 
         while pending_sources:
             source_key = pending_sources.pop(0)
@@ -596,6 +609,10 @@ class SyncOrchestratorService:
                     pending_sources.append(source_key)
                 elif status_value == "failed":
                     failed_sources += 1
+                elif status_value == "skipped":
+                    # Источник пропущен без ошибки (например, витрина под
+                    # паролем): задание из-за него провалиться не должно.
+                    skipped_sources += 1
             except Exception as exc:  # noqa: BLE001
                 should_requeue = source_attempt <= max_source_requeues
                 error_payload = self._build_exception_error_payload(exc)
@@ -662,7 +679,15 @@ class SyncOrchestratorService:
                 )
             else:
                 job.status = "completed"
-                self._append_event(job, "job_finished", {"stage_code": SyncStageCode.JOB_DONE.value, "stage_label": self._stage_label(SyncStageCode.JOB_DONE)})
+                self._append_event(
+                    job,
+                    "job_finished",
+                    {
+                        "stage_code": SyncStageCode.JOB_DONE.value,
+                        "stage_label": self._stage_label(SyncStageCode.JOB_DONE),
+                        "skipped_sources": skipped_sources,
+                    },
+                )
             job.finished_at = _utcnow()
             if self._active_job_id == job.job_id:
                 self._active_job_id = None

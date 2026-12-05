@@ -15,3 +15,6 @@ class SourceRunStatus(str, Enum):
     PARTIAL = 'partial'
     FAILED = 'failed'
     CANCELED = 'canceled'
+    # Витрина источника закрыта паролем: забирать нечего, и винить нас тут
+    # не за что. Это предупреждение, а не ошибка синхронизации.
+    SKIPPED = 'skipped'

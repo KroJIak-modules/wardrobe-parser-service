@@ -10,6 +10,11 @@ from app.core.exceptions import ConfigError
 from app.services.source_registry_bootstrap_service import SourceRegistryBootstrapService
 
 
+# Source settings owned by sources.json instead of the backend registry.
+# gender_override — пол товара, brand — бренд всех товаров источника.
+_SEED_OWNED_CONFIG_KEYS = ("gender_override", "brand")
+
+
 @dataclass
 class SourceRecord:
     id: int
@@ -69,12 +74,13 @@ class SourceRepository:
             seed_config = seed_configs.get(record.key.lower())
             if seed_config is None:
                 continue
-            # This field is deliberately sourced only from sources.json. Other
+            # These fields are deliberately sourced only from sources.json. Other
             # runtime settings remain owned by the backend registry.
-            if "gender_override" in seed_config:
-                record.config["gender_override"] = seed_config["gender_override"]
-            else:
-                record.config.pop("gender_override", None)
+            for seed_owned_key in _SEED_OWNED_CONFIG_KEYS:
+                if seed_owned_key in seed_config:
+                    record.config[seed_owned_key] = seed_config[seed_owned_key]
+                else:
+                    record.config.pop(seed_owned_key, None)
         return records
 
     def get_by_key(self, source_key: str) -> SourceRecord:
