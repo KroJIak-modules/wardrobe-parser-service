@@ -1,5 +1,6 @@
 from __future__ import annotations
 from collections.abc import Callable
+from decimal import Decimal
 import time
 from urllib.parse import unquote, urlparse
 
