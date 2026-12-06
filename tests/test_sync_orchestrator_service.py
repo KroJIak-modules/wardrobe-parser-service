@@ -276,6 +276,68 @@ def test_execute_emits_report_error_details_in_source_finished_payload() -> None
     }
 
 
+def test_execute_finishes_with_warnings_when_one_source_fails() -> None:
+    """Один упавший источник не должен ронять весь запуск."""
+    svc = SyncOrchestratorService(max_workers=1)
+    job = RuntimeJob(
+        job_id="job-partial-failure",
+        status="queued",
+        created_at=datetime.now(timezone.utc),
+        dry_run=False,
+        source_keys=["good-source", "bad-source"],
+    )
+    svc._jobs[job.job_id] = job
+    svc._active_job_id = job.job_id
+
+    def runner(source_key: str, dry_run: bool, run_id: str, candidate_urls: list[str], should_cancel=None) -> SourceRunReport:
+        if source_key == "bad-source":
+            return SourceRunReport(
+                source_key=source_key,
+                adapter_key="demo-adapter",
+                status=SourceRunStatus.FAILED,
+                errors=["s1: boom"],
+                attempts=[StrategyAttempt(strategy="s1", success=False, error="boom")],
+            )
+        return SourceRunReport(
+            source_key=source_key,
+            adapter_key="demo-adapter",
+            status=SourceRunStatus.SUCCESS,
+            attempts=[StrategyAttempt(strategy="s1", success=True)],
+        )
+
+    svc._execute(job.job_id, runner)
+
+    assert job.status == "completed"
+    finished = next(evt for evt in job.events if evt.type == "job_finished")
+    assert finished.payload["failed_sources"] == 1
+
+
+def test_execute_fails_when_every_source_fails() -> None:
+    svc = SyncOrchestratorService(max_workers=1)
+    job = RuntimeJob(
+        job_id="job-total-failure",
+        status="queued",
+        created_at=datetime.now(timezone.utc),
+        dry_run=False,
+        source_keys=["bad-source"],
+    )
+    svc._jobs[job.job_id] = job
+    svc._active_job_id = job.job_id
+
+    def runner(source_key: str, dry_run: bool, run_id: str, candidate_urls: list[str], should_cancel=None) -> SourceRunReport:
+        return SourceRunReport(
+            source_key=source_key,
+            adapter_key="demo-adapter",
+            status=SourceRunStatus.FAILED,
+            errors=["s1: boom"],
+            attempts=[StrategyAttempt(strategy="s1", success=False, error="boom")],
+        )
+
+    svc._execute(job.job_id, runner)
+
+    assert job.status == "failed"
+
+
 def test_execute_uses_source_run_reconciliation_decision() -> None:
     svc = SyncOrchestratorService(max_workers=1)
     job = RuntimeJob(

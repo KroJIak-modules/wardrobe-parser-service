@@ -401,6 +401,7 @@ class SyncOrchestratorService:
         pending_sources: list[str] = list(job.source_keys)
         failed_sources = 0
         skipped_sources = 0
+        succeeded_sources = 0
 
         while pending_sources:
             source_key = pending_sources.pop(0)
@@ -613,6 +614,8 @@ class SyncOrchestratorService:
                     # Источник пропущен без ошибки (например, витрина под
                     # паролем): задание из-за него провалиться не должно.
                     skipped_sources += 1
+                else:
+                    succeeded_sources += 1
             except Exception as exc:  # noqa: BLE001
                 should_requeue = source_attempt <= max_source_requeues
                 error_payload = self._build_exception_error_payload(exc)
@@ -670,7 +673,8 @@ class SyncOrchestratorService:
                     "job_canceled",
                     {"reason": "cancel_requested", "stage_code": SyncStageCode.JOB_CANCELED.value, "stage_label": self._stage_label(SyncStageCode.JOB_CANCELED)},
                 )
-            elif failed_sources > 0:
+            elif failed_sources > 0 and succeeded_sources == 0:
+                # Ни один источник не обновился — это действительно провал.
                 job.status = "failed"
                 self._append_event(
                     job,
@@ -678,6 +682,9 @@ class SyncOrchestratorService:
                     {"failed_sources": failed_sources, "stage_code": SyncStageCode.JOB_FAILED.value, "stage_label": self._stage_label(SyncStageCode.JOB_FAILED)},
                 )
             else:
+                # Часть источников не обновилась, но остальные отработали:
+                # запуск не считается упавшим, причины по источникам видит
+                # администратор в итогах синхронизации.
                 job.status = "completed"
                 self._append_event(
                     job,
@@ -686,6 +693,7 @@ class SyncOrchestratorService:
                         "stage_code": SyncStageCode.JOB_DONE.value,
                         "stage_label": self._stage_label(SyncStageCode.JOB_DONE),
                         "skipped_sources": skipped_sources,
+                        "failed_sources": failed_sources,
                     },
                 )
             job.finished_at = _utcnow()
