@@ -135,7 +135,11 @@ def _filter_report_by_product_url(report: SourceRunReport, product_url: str) -> 
             "visible_catalog_products": 1 if combined else 0,
             "visible_coverage": 1.0 if valid else 0.0,
             "attempts": attempts,
-            "errors": [] if (valid or unavailable) else [f"product_not_found:{product_url}"],
+            "errors": (
+                []
+                if (valid or unavailable)
+                else ([str(item).strip() for item in (report.errors or []) if str(item).strip()] or [f"product_not_found:{product_url}"])
+            ),
         }
     )
 
@@ -277,6 +281,15 @@ def create_probe_product_job(payload: ProbeProductRequest) -> SyncJobCreateRespo
             break
     if not matched_source_key:
         raise HTTPException(status_code=400, detail=f"source for host not found: {target_host}")
+    matched_key_lower = str(matched_source_key).strip().lower()
+    parsed_target = urlparse(product_url if "://" in product_url else f"https://{product_url}")
+    target_path = str(parsed_target.path or "").strip().lower()
+    if "grailed" in target_host or matched_key_lower.startswith("grailed"):
+        if "/listings/" not in target_path or target_path.rstrip("/").endswith("/listings"):
+            raise HTTPException(status_code=400, detail="product_url_not_product_page")
+    if "vinted" in target_host or matched_key_lower.startswith("vinted"):
+        if not _extract_vinted_item_id(product_url):
+            raise HTTPException(status_code=400, detail="product_url_not_product_page")
     try:
         job = probe_orchestrator.create_job(
             source_keys=[matched_source_key],

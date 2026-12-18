@@ -668,3 +668,58 @@ def test_run_enriches_product_gender_before_report() -> None:
     report = svc.run('jadedldn.com')
     assert report.total_valid_products == 1
     assert report.valid_products[0]['gender'] == 'female'
+
+
+def test_http_access_classifies_cloudflare_challenge_and_ip_block() -> None:
+    from app.strategies.http_access import classify_response_failure
+
+    class Response:
+        def __init__(self, status_code: int, text: str = "", headers: dict | None = None) -> None:
+            self.status_code = status_code
+            self.text = text
+            self.headers = headers or {}
+
+    challenge = Response(403, "<title>Just a moment...</title>", {"cf-mitigated": "challenge"})
+    assert classify_response_failure(challenge) == "source_captcha"
+    ip_block = Response(403, "error code: 1009")
+    assert classify_response_failure(ip_block) == "source_ip_blocked"
+    login = Response(401, "Please log in")
+    assert classify_response_failure(login) == "source_login_required"
+    missing = Response(404, "Not Found")
+    assert classify_response_failure(missing) == "product_not_found"
+    down = Response(503, "Service Unavailable")
+    assert classify_response_failure(down) == "source_unavailable"
+
+
+def test_strategy_fetch_skip_reason_is_preserved_in_report_errors() -> None:
+    from app.strategies.registry import StrategyRegistry
+
+    class SkipStrategy:
+        name = "s1"
+
+        def run(self, context: StrategyContext) -> list[dict]:
+            context.diagnostics["fetch_skip_reason"] = "source_captcha"
+            return []
+
+    cfg = _base_config()
+    cfg["strategy_sequence"] = ["s1"]
+    cfg["retry_limits"] = {"s1": 0}
+    record = SourceRecord(
+        id=1,
+        key="jadedldn.com",
+        url="https://jadedldn.com/",
+        adapter_key="jadedldn__v1",
+        enabled=True,
+        sync_enabled=True,
+        config=cfg,
+    )
+    adapters = AdapterRegistry()
+    adapters.register(FakeAdapter())
+    strategies = StrategyRegistry()
+    strategies.register(SkipStrategy())
+    svc = SourceRunService(FakeSourceRepo(record), adapters, strategies)
+
+    report = svc.run("jadedldn.com", prefer_candidate_urls=True, candidate_urls=["https://jadedldn.com/products/u1"])
+
+    assert report.status.value == "failed"
+    assert report.errors == ["source_captcha"]

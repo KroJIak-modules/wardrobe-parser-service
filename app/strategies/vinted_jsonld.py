@@ -10,6 +10,7 @@ from bs4 import BeautifulSoup
 
 from app.adapters.contracts import StrategyContext
 from app.services.run_logger import RunLogger
+from app.strategies.http_access import raise_for_access_failure, raise_if_html_access_blocked
 
 
 class VintedJsonLdStrategy:
@@ -47,6 +48,7 @@ class VintedJsonLdStrategy:
                 try:
                     out.append(future.result())
                 except Exception as exc:
+                    context.diagnostics['fetch_skip_reason'] = str(exc)
                     logger.strategy_event('progress', self.name, stage='fetch_skip', index=idx, reason=str(exc))
                 logger.strategy_event('progress', self.name, stage='fetch_progress', processed=f'{processed}/{len(item_urls)}', parsed=len(out))
         context.diagnostics.update({'candidate_urls': len(item_urls), 'mapped_products': len(out), 'workers': workers})
@@ -63,7 +65,10 @@ class VintedJsonLdStrategy:
         if candidates:
             return candidates
         catalog_url = f'{base_url}/catalog?search_text={search_text}'
-        html = requests.get(catalog_url, timeout=timeout, headers={'User-Agent': self._ua}).text
+        response = requests.get(catalog_url, timeout=timeout, headers={'User-Agent': self._ua})
+        raise_for_access_failure(response)
+        html = response.text
+        raise_if_html_access_blocked(html)
         raw_matches = re.findall(r'/items/\d+[^"\s<]*', html)
         seen: set[str] = set()
         out: list[str] = []
@@ -77,8 +82,9 @@ class VintedJsonLdStrategy:
 
     def _fetch_one(self, item_url: str, timeout: int) -> dict:
         response = requests.get(item_url, timeout=timeout, headers={'User-Agent': self._ua})
-        response.raise_for_status()
+        raise_for_access_failure(response)
         html = response.text
+        raise_if_html_access_blocked(html)
         soup = BeautifulSoup(html, 'html.parser')
         item_id = self._extract_item_id(item_url)
         runtime_meta = self._extract_runtime_item_meta(html, item_id=item_id)
@@ -126,10 +132,15 @@ class VintedJsonLdStrategy:
             'compare_at_price': None,
             'currency_code': currency or None,
         }
+        title = str(payload.get('name') or '').strip()
+        if not title:
+            raise RuntimeError('product_title_not_found')
+        if price is None or str(price).strip() == '':
+            raise RuntimeError('product_price_not_found')
         out = {
             'url': item_url,
             'handle': handle,
-            'title': payload.get('name'),
+            'title': title,
             'description': payload.get('description'),
             'published_at': runtime_meta.get('created_at'),
             'designer': designer,

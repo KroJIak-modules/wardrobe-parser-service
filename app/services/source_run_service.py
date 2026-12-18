@@ -227,6 +227,11 @@ class SourceRunService:
                 report.attempts.append(attempt)
                 continue
 
+            if not raw_items:
+                skip_reason = str(strategy_context.diagnostics.get('fetch_skip_reason') or '').strip()
+                if skip_reason:
+                    report.errors.append(skip_reason)
+
             attempt.raw_count = len(raw_items)
             attempt.diagnostics = dict(strategy_context.diagnostics)
             report.total_found_products += len(raw_items)

@@ -11,6 +11,7 @@ from bs4 import BeautifulSoup
 
 from app.adapters.contracts import StrategyContext
 from app.services.run_logger import RunLogger
+from app.strategies.http_access import raise_for_access_failure, raise_if_html_access_blocked
 
 
 class GrailedAlgoliaJsonLdStrategy:
@@ -59,6 +60,7 @@ class GrailedAlgoliaJsonLdStrategy:
                 try:
                     out.append(future.result())
                 except Exception as exc:
+                    context.diagnostics['fetch_skip_reason'] = str(exc)
                     logger.strategy_event('progress', self.name, stage='fetch_skip', index=idx, url=item_url, reason=str(exc))
                 logger.strategy_event('progress', self.name, stage='fetch_progress', processed=f'{processed}/{total}', parsed=len(out))
 
@@ -148,9 +150,14 @@ class GrailedAlgoliaJsonLdStrategy:
             size_hint = size_hint or title_size
             color_hint = color_hint or title_color
 
+        title = str(payload.get('name') or '').strip()
+        if not title:
+            raise RuntimeError('product_title_not_found')
         offers = payload.get('offers') if isinstance(payload.get('offers'), dict) else {}
         currency = str(offers.get('priceCurrency') or '').strip().upper()
         price = offers.get('price')
+        if price is None or str(price).strip() == '':
+            raise RuntimeError('product_price_not_found')
         availability = str(offers.get('availability') or '').strip().lower()
         available = 'instock' in availability or 'in_stock' in availability
         image_urls = next_data_images or self._to_list_images(payload.get('image'))
@@ -176,7 +183,7 @@ class GrailedAlgoliaJsonLdStrategy:
             # Keep original requested URL for strict probe candidate matching/coverage.
             'url': item_url,
             'handle': handle,
-            'title': payload.get('name'),
+            'title': title,
             'description': payload.get('description'),
             'published_at': self._extract_listing_created_at(html),
             'designer': designer,
@@ -222,8 +229,10 @@ class GrailedAlgoliaJsonLdStrategy:
                     headers=self._request_headers,
                     allow_redirects=allow_redirects,
                 )
-                response.raise_for_status()
-                return response.text, response.url
+                raise_for_access_failure(response)
+                text = response.text
+                raise_if_html_access_blocked(text)
+                return text, response.url
             except requests.RequestException as exc:
                 last_error = exc
                 if attempt > len(self._page_retry_backoff_sec):
