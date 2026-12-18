@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from app.domain.statuses import SourceRunStatus
 from app.schemas.run_report import SourceRunReport, StrategyAttempt
@@ -416,3 +416,103 @@ def test_execute_emits_exception_error_details_in_source_finished_payload() -> N
         "type": "RuntimeError",
         "message": "hard fail",
     }
+
+
+def test_ack_events_drops_processed_prefix_while_job_runs() -> None:
+    svc = SyncOrchestratorService(max_workers=1)
+    job = RuntimeJob(
+        job_id="job-ack",
+        status="running",
+        created_at=datetime.now(timezone.utc),
+        dry_run=False,
+    )
+    svc._jobs[job.job_id] = job
+    for index in range(4):
+        svc._append_event(job, "source_progress", {"index": index})
+
+    released = svc.ack_events(job.job_id, cursor=2)
+
+    assert released == 2
+    assert [event.seq_no for event in job.events] == [3, 4]
+    assert job.seq_counter == 4
+
+
+def test_release_events_clears_only_terminal_job() -> None:
+    svc = SyncOrchestratorService(max_workers=1)
+    running = RuntimeJob(
+        job_id="job-running",
+        status="running",
+        created_at=datetime.now(timezone.utc),
+        dry_run=False,
+    )
+    svc._jobs[running.job_id] = running
+    svc._append_event(running, "source_progress", {})
+    assert svc.release_events(running.job_id) == 0
+    assert len(running.events) == 1
+
+    finished = RuntimeJob(
+        job_id="job-finished",
+        status="completed",
+        created_at=datetime.now(timezone.utc),
+        finished_at=datetime.now(timezone.utc),
+        dry_run=False,
+    )
+    svc._jobs[finished.job_id] = finished
+    svc._append_event(finished, "product_batch", {"items": []})
+    assert svc.release_events(finished.job_id) == 1
+    assert finished.events == []
+
+
+def test_prune_clears_old_events_and_removes_old_jobs() -> None:
+    svc = SyncOrchestratorService(max_workers=1)
+    now = datetime.now(timezone.utc)
+    latest = RuntimeJob(
+        job_id="job-latest",
+        status="completed",
+        created_at=now - timedelta(minutes=20),
+        finished_at=now - timedelta(minutes=20),
+        dry_run=False,
+    )
+    old_kept = RuntimeJob(
+        job_id="job-old-kept",
+        status="completed",
+        created_at=now - timedelta(minutes=20),
+        finished_at=now - timedelta(minutes=20),
+        dry_run=False,
+    )
+    expired = RuntimeJob(
+        job_id="job-expired",
+        status="completed",
+        created_at=now - timedelta(hours=2),
+        finished_at=now - timedelta(hours=2),
+        dry_run=False,
+    )
+    for job in (latest, old_kept, expired):
+        svc._jobs[job.job_id] = job
+        svc._append_event(job, "product_batch", {"items": [1]})
+    svc._latest_job_id = latest.job_id
+
+    assert svc.get_job(old_kept.job_id) is old_kept
+    assert old_kept.events == []
+    assert latest.events == []
+    assert svc.get_job(expired.job_id) is None
+
+
+def test_prune_keeps_recent_job_count_bounded() -> None:
+    svc = SyncOrchestratorService(max_workers=1)
+    now = datetime.now(timezone.utc)
+    for index in range(25):
+        job = RuntimeJob(
+            job_id=f"job-{index}",
+            status="completed",
+            created_at=now - timedelta(minutes=25 - index),
+            finished_at=now - timedelta(minutes=25 - index),
+            dry_run=False,
+        )
+        svc._jobs[job.job_id] = job
+    svc._latest_job_id = "job-24"
+
+    svc.get_latest()
+
+    assert len(svc._jobs) == svc._MAX_RETAINED_JOBS
+    assert "job-24" in svc._jobs

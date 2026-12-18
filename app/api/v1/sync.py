@@ -347,6 +347,18 @@ def get_sync_job_events(job_id: str, cursor: int = Query(default=0, ge=0), limit
     )
 
 
+@router.post('/jobs/{job_id}/ack')
+def ack_sync_job(job_id: str, cursor: int | None = Query(default=None, ge=0)) -> dict:
+    job = sync_orchestrator.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f'job not found: {job_id}')
+    if cursor is not None:
+        released = sync_orchestrator.ack_events(job_id, cursor=cursor)
+    else:
+        released = sync_orchestrator.release_events(job_id)
+    return {'ok': True, 'released': released}
+
+
 @router.get('/jobs/{job_id}', response_model=SyncJobStatusResponse)
 def get_sync_job_status(job_id: str) -> SyncJobStatusResponse:
     job = sync_orchestrator.get_job(job_id)
@@ -392,6 +404,18 @@ def get_probe_job_events(job_id: str, cursor: int = Query(default=0, ge=0), limi
             for e in events
         ],
     )
+
+
+@router.post('/probe/jobs/{job_id}/ack')
+def ack_probe_job(job_id: str, cursor: int | None = Query(default=None, ge=0)) -> dict:
+    job = probe_orchestrator.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f'job not found: {job_id}')
+    if cursor is not None:
+        released = probe_orchestrator.ack_events(job_id, cursor=cursor)
+    else:
+        released = probe_orchestrator.release_events(job_id)
+    return {'ok': True, 'released': released}
 
 
 @router.post('/probe/jobs/{job_id}/cancel', response_model=SyncJobStatusResponse)

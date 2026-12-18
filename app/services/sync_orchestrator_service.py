@@ -55,12 +55,75 @@ class RuntimeJob:
 
 
 class SyncOrchestratorService:
+    # Завершённые задания хранят события ограниченное время: один
+    # product_batch на 20k товаров занимает десятки мегабайт, и без
+    # очистки память процесса растёт с каждым запуском синхронизации.
+    _TERMINAL_JOB_STATUSES = {"completed", "failed", "canceled"}
+    _EVENTS_RETENTION_SECONDS = 15 * 60
+    _JOB_RETENTION_SECONDS = 60 * 60
+    _MAX_RETAINED_JOBS = 20
+
     def __init__(self, max_workers: int = 1) -> None:
         self._lock = Lock()
         self._executor = ThreadPoolExecutor(max_workers=max_workers)
         self._jobs: dict[str, RuntimeJob] = {}
         self._active_job_id: str | None = None
         self._latest_job_id: str | None = None
+
+    def _prune_locked(self, now: datetime | None = None) -> None:
+        """Освободить события и метаданные старых завершённых заданий.
+
+        Вызывается под self._lock. Активное и последнее задание не удаляются,
+        но события давно завершённого последнего задания тоже очищаются.
+        """
+        current = now or _utcnow()
+        protected_ids = {self._active_job_id, self._latest_job_id}
+
+        for job_id, job in list(self._jobs.items()):
+            if job.status not in self._TERMINAL_JOB_STATUSES:
+                continue
+            reference = job.finished_at or job.created_at
+            age_sec = max(0.0, (current - reference).total_seconds())
+            if job.events and age_sec > self._EVENTS_RETENTION_SECONDS:
+                job.events.clear()
+
+        removable: list[tuple[datetime, str]] = []
+        for job_id, job in list(self._jobs.items()):
+            if job_id in protected_ids or job.status not in self._TERMINAL_JOB_STATUSES:
+                continue
+            reference = job.finished_at or job.created_at
+            age_sec = max(0.0, (current - reference).total_seconds())
+            if age_sec > self._JOB_RETENTION_SECONDS:
+                self._jobs.pop(job_id, None)
+                continue
+            removable.append((reference, job_id))
+
+        if len(self._jobs) > self._MAX_RETAINED_JOBS:
+            removable.sort()
+            while len(self._jobs) > self._MAX_RETAINED_JOBS and removable:
+                _, job_id = removable.pop(0)
+                self._jobs.pop(job_id, None)
+
+    def ack_events(self, job_id: str, *, cursor: int) -> int:
+        """Удалить события, уже полученные backend'ом до cursor включительно."""
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return 0
+            before = len(job.events)
+            if before:
+                job.events[:] = [evt for evt in job.events if evt.seq_no > cursor]
+            return before - len(job.events)
+
+    def release_events(self, job_id: str) -> int:
+        """Полностью очистить события завершённого задания после финального ack."""
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None or job.status not in self._TERMINAL_JOB_STATUSES:
+                return 0
+            released = len(job.events)
+            job.events.clear()
+            return released
 
     def create_job(
         self,
@@ -71,6 +134,7 @@ class SyncOrchestratorService:
         runner: Callable[[str, bool, str, list[str]], SourceRunReport],
     ) -> RuntimeJob:
         with self._lock:
+            self._prune_locked()
             if self._active_job_id:
                 active = self._jobs.get(self._active_job_id)
                 if active and active.status in {"queued", "running"}:
@@ -91,16 +155,19 @@ class SyncOrchestratorService:
 
     def get_job(self, job_id: str) -> RuntimeJob | None:
         with self._lock:
+            self._prune_locked()
             return self._jobs.get(job_id)
 
     def get_latest(self) -> RuntimeJob | None:
         with self._lock:
+            self._prune_locked()
             if not self._latest_job_id:
                 return None
             return self._jobs.get(self._latest_job_id)
 
     def cancel(self, job_id: str) -> RuntimeJob | None:
         with self._lock:
+            self._prune_locked()
             job = self._jobs.get(job_id)
             if not job:
                 return None
@@ -120,6 +187,7 @@ class SyncOrchestratorService:
 
     def get_events(self, job_id: str, cursor: int, limit: int) -> tuple[list[RuntimeEvent], int]:
         with self._lock:
+            self._prune_locked()
             job = self._jobs.get(job_id)
             if not job:
                 return ([], cursor)
@@ -699,3 +767,4 @@ class SyncOrchestratorService:
             job.finished_at = _utcnow()
             if self._active_job_id == job.job_id:
                 self._active_job_id = None
+            self._prune_locked(job.finished_at)
